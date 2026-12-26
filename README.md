@@ -10,6 +10,37 @@ It contains:
 - Terraform infrastructure provisioning for AWS EC2-based Kubernetes nodes
 - CI workflow for Docker image build and push
 
+## Highlights
+
+- **Self-built Kubernetes cluster on AWS:** 1 control-plane node and 2 worker nodes on EC2, provisioned with Terraform (VPC, subnet, route table, internet gateway, security groups, Elastic IPs).
+- **Calico networking** for pod-to-pod traffic across nodes.
+- **NGINX Ingress** routes external traffic to the app; rolling updates keep it available during deploys.
+- **Horizontal Pod Autoscaler** scales the frontend pods under load.
+- **Observability:** kube-prometheus-stack (Prometheus + Grafana), a ServiceMonitor scraping the NGINX exporter, and Prometheus alert rules.
+- **Lean container:** multi-stage Docker build (node:20-alpine to nginx:1.27-alpine) with runtime environment injection.
+- **CI:** GitHub Actions builds and pushes the Docker image.
+
+## Architecture at a glance
+
+```mermaid
+flowchart LR
+  U[Users] --> I[NGINX Ingress]
+  I --> S[stockflow Service]
+  S --> P[Pods: NGINX + React app]
+  P --> DB[(Supabase: auth and data)]
+  H[HPA] -. scales .-> P
+  PR[Prometheus] -- ServiceMonitor :9113 --> P
+  G[Grafana] --> PR
+  subgraph AWS EC2, provisioned with Terraform
+    I
+    S
+    P
+    H
+    PR
+    G
+  end
+```
+
 ## 1. Project Goals
 
 This repository is designed to help you:
@@ -251,90 +282,7 @@ GitHub Actions workflow:
   - DOCKERHUB_USERNAME
   - DOCKERHUB_TOKEN
 
-## 12. Quality Checks
-
-Frontend scripts:
-
-```bash
-cd frontend
-npm run lint
-npm run test
-npm run build
-```
-
-Current observed status during review:
-
-- Tests: passing
-- Lint: failing due to TypeScript ESLint issues (mostly no-explicit-any and no-empty-object-type)
-
-## 13. Code Review Summary (Current)
-
-This review was based on repository inspection plus lint/test execution.
-
-### High priority findings
-
-1. Sensitive values are committed in repository files:
-
-- k8s/secret.yml contains live Supabase values
-- frontend/.env contains Supabase values
-- k8s/monitoring/grafana-values.yaml contains admin password in plain text
-
-Recommendation:
-
-- Rotate exposed credentials immediately.
-- Remove secrets from git history if this repository is public/shared.
-- Use Kubernetes external secret management (or sealed secrets), and environment-specific secret injection.
-
-2. Potentially sensitive Terraform artifacts are present in repo tree:
-
-- terraform.tfstate
-- terraform.tfstate.backup
-- tfplan
-
-Recommendation:
-
-- Keep state in a remote backend (for example S3 + DynamoDB locking).
-- Ensure local state/plan files are not tracked and are removed from repository history if committed.
-
-### Medium priority findings
-
-1. Lint health is currently poor for long-term maintainability.
-
-Primary hotspots:
-
-- src/context/InventoryContext.tsx
-- src/context/AuthContext.tsx
-- src/components/inventory/ProductDialog.tsx
-- src/pages/Analytics.tsx
-- src/components/ui/command.tsx
-- src/components/ui/textarea.tsx
-- tailwind.config.ts
-
-Recommendation:
-
-- Replace any with explicit interfaces/types.
-- Fix empty interface declarations.
-- Replace require imports in TS config with import syntax.
-
-2. License mismatch in documentation.
-
-- Root LICENSE is Apache-2.0
-- frontend/README.md currently states MIT
-
-Recommendation:
-
-- Align all docs to Apache-2.0 unless intentionally dual-licensed.
-
-## 14. Hardening Checklist
-
-- Move secrets to managed secret store.
-- Enable TLS on ingress and enforce HTTPS.
-- Tighten Security Group ingress rules (avoid 0.0.0.0/0 where not strictly required).
-- Pin Docker images by immutable tag/digest for repeatable deploys.
-- Add branch-protected CI checks for lint/test/build.
-- Add backup/restore strategy for database state.
-
-## 15. Troubleshooting
+## 12. Troubleshooting
 
 ### Ingress created but app not reachable
 
